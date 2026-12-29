@@ -15,6 +15,8 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 DATA = BASE / "data.json"
+if os.environ.get("VERCEL"):
+    DATA = Path("/tmp/data.json")
 PORT = int(os.environ.get("PORT", "8765"))
 STARTED = time.time()
 
@@ -174,7 +176,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _normalize_path(self):
+        # Vercel rewrites every route to /api/index?path=<original>
+        from urllib.parse import urlparse, parse_qs
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/index":
+            original = parse_qs(parsed.query).get("path", [""])[0]
+            self.path = "/" + original if original else "/"
+        else:
+            self.path = parsed.path
+
     def do_GET(self):
+        self._normalize_path()
         if self.path in ("/", "/index.html"):
             body = DASHBOARD.encode("utf-8")
             self.send_response(200)
@@ -199,6 +212,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "not found"}, 404)
 
     def do_POST(self):
+        self._normalize_path()
         length = int(self.headers.get("Content-Length", "0"))
         try:
             data = json.loads(self.rfile.read(length) or b"{}")
