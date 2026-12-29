@@ -35,37 +35,38 @@ const ROLE_PROMPTS = {
 };
 
 async function callFreeLlm(prompt, employeeId) {
+  // Netlify 免费函数约 10 秒超时：多通道并行竞速，9 秒内谁先成功用谁。
   const system = ROLE_PROMPTS[employeeId] || ROLE_PROMPTS.copy;
-  const errors = [];
-  for (const [name, url, model] of PROVIDERS) {
+  const attempts = PROVIDERS.map(async ([name, url, model]) => {
     const started = Date.now();
-    try {
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: prompt },
-          ],
-          max_tokens: 500,
-        }),
-        signal: AbortSignal.timeout(60000),
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const payload = await resp.json();
-      const content = payload.choices[0].message.content;
-      return {
-        ok: true, provider: name, model: payload.model || model,
-        elapsed: Math.round((Date.now() - started) / 10) / 100,
-        content, usage: payload.usage || null,
-      };
-    } catch (e) {
-      errors.push(`${name}: ${e.message}`);
-    }
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: prompt },
+        ],
+        max_tokens: 500,
+      }),
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!resp.ok) throw new Error(`${name}: HTTP ${resp.status}`);
+    const payload = await resp.json();
+    const content = payload.choices[0].message.content;
+    if (!content) throw new Error(`${name}: empty`);
+    return {
+      ok: true, provider: name, model: payload.model || model,
+      elapsed: Math.round((Date.now() - started) / 10) / 100,
+      content, usage: payload.usage || null,
+    };
+  });
+  try {
+    return await Promise.any(attempts);
+  } catch (e) {
+    return { ok: false, errors: (e.errors || [e]).map((x) => x.message) };
   }
-  return { ok: false, errors };
 }
 
 const DASHBOARD = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
